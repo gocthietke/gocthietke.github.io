@@ -117,6 +117,8 @@
     } catch (error) { console.debug('Không tải được bài liên quan:', error); }
   }
 
+  let hasAffiliateContentLink = false;
+
   async function loadPost() {
     if (!window.SOLA || (!slug && !id)) { showError(); return; }
     try {
@@ -155,7 +157,11 @@
         if (!href) { link.removeAttribute('href'); return; }
         link.href = href;
         link.target = '_blank';
-        link.rel = 'noopener noreferrer';
+        const affiliateHost = /(^|\.)(shopee\.vn|shope\.ee|tiktok\.com|lazada\.vn|accesstrade\.vn|ecomobi\.com|tiki\.vn|s\.lazada\.vn)$/i;
+        let host = '';
+        try { host = new URL(href).hostname; } catch (_) {}
+        link.rel = affiliateHost.test(host) ? 'nofollow sponsored noopener noreferrer' : 'noopener noreferrer';
+        if (affiliateHost.test(host)) hasAffiliateContentLink = true;
       });
       contentEl.querySelectorAll('img').forEach(img => {
         const src = SOLA.safeHttpUrl(img.getAttribute('src'));
@@ -165,6 +171,8 @@
       });
       makeTOC();
       await loadProducts(post);
+      const topNote = document.getElementById('affiliate-top-note');
+      if (topNote && (hasAffiliateContentLink || !document.getElementById('post-affiliate').hidden)) topNote.hidden = false;
       loadRelated(post);
 
       document.getElementById('share-button').addEventListener('click', async () => {

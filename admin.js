@@ -25,7 +25,7 @@
     $('post-form').reset();
     $('post-id').value = '';
     $('post-slug').value = '';
-    $('post-published').checked = true;
+    $('post-published').checked = false;
     $('editor-heading').textContent = 'Viết bài mới';
     $('cover-upload-message').textContent = '';
     $('product-editor-list').innerHTML = '';
@@ -243,16 +243,37 @@
     }
     postId = result.data.id;
     const productRows = products.map(product => ({ ...product, post_id: postId }));
-    const { error: deleteError } = await SOLA.db.from('post_products').delete().eq('post_id', postId);
-    if (deleteError) {
-      message(saveMessage, 'Bài viết đã lưu, nhưng không cập nhật được danh sách sản phẩm: ' + deleteError.message, true);
+    // Giữ nguyên id sản phẩm đã có để không mất liên kết thống kê click; chỉ xóa sản phẩm bị bỏ khỏi danh sách.
+    const keepIds = productRows.map(row => row.id).filter(Boolean);
+    const existing = await SOLA.db.from('post_products').select('id').eq('post_id', postId);
+    if (existing.error) {
+      message(saveMessage, 'Bài viết đã lưu, nhưng không đọc được danh sách sản phẩm hiện có: ' + existing.error.message, true);
       await loadPosts();
       return;
     }
-    if (productRows.length) {
-      const { error: productError } = await SOLA.db.from('post_products').insert(productRows);
-      if (productError) {
-        message(saveMessage, 'Bài viết đã lưu nhưng sản phẩm chưa lưu được: ' + productError.message, true);
+    const staleIds = (existing.data || []).map(row => row.id).filter(id => !keepIds.includes(id));
+    const withId = productRows.filter(row => row.id);
+    const withoutId = productRows.filter(row => !row.id);
+    if (withId.length) {
+      const { error: upsertError } = await SOLA.db.from('post_products').upsert(withId, { onConflict: 'id' });
+      if (upsertError) {
+        message(saveMessage, 'Bài viết đã lưu nhưng sản phẩm chưa cập nhật được (danh sách cũ vẫn được giữ): ' + upsertError.message, true);
+        await loadPosts();
+        return;
+      }
+    }
+    if (withoutId.length) {
+      const { error: insertError } = await SOLA.db.from('post_products').insert(withoutId);
+      if (insertError) {
+        message(saveMessage, 'Bài viết đã lưu nhưng sản phẩm mới chưa lưu được (sản phẩm cũ vẫn được giữ): ' + insertError.message, true);
+        await loadPosts();
+        return;
+      }
+    }
+    if (staleIds.length) {
+      const { error: deleteError } = await SOLA.db.from('post_products').delete().in('id', staleIds);
+      if (deleteError) {
+        message(saveMessage, 'Bài viết đã lưu, nhưng chưa xóa được sản phẩm đã bỏ: ' + deleteError.message, true);
         await loadPosts();
         return;
       }
