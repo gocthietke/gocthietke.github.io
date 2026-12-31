@@ -7,14 +7,13 @@
     console.error('Thiếu config.js. Hãy tải config.js trước app.js.');
     return;
   }
-  if (!window.supabase || typeof window.supabase.createClient !== 'function') {
-    console.error('Không tải được Supabase JS. Kiểm tra kết nối CDN.');
-    return;
-  }
-
-  const db = window.supabase.createClient(config.SUPABASE_URL, config.SUPABASE_PUBLISHABLE_KEY, {
-    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
-  });
+  // Supabase chỉ còn dùng cho bài cũ và trang quản trị. Bài mới nằm trong thư mục posts/ của kho mã.
+  const db = (window.supabase && typeof window.supabase.createClient === 'function')
+    ? window.supabase.createClient(config.SUPABASE_URL, config.SUPABASE_PUBLISHABLE_KEY, {
+        auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+      })
+    : null;
+  const isPreview = new URLSearchParams(window.location.search).get('preview') === '1';
 
   const CATEGORY_LABELS = {
     'nha-cua': 'Nhà cửa',
@@ -128,12 +127,39 @@
     setCanonical(canonical);
   }
 
+  // Bài viết dạng file: posts/index.json do tools/build_posts.py tạo từ posts/*.md.
+  // Bài chỉ hiện khi đã đến giờ publish_at. Thêm ?preview=1 vào địa chỉ để xem trước bài chưa đến giờ.
+  async function fetchFilePosts() {
+    try {
+      const res = await fetch('posts/index.json', { cache: 'no-store' });
+      if (!res.ok) return [];
+      const list = await res.json();
+      const now = Date.now();
+      return (Array.isArray(list) ? list : [])
+        .filter(item => item && item.slug && item.title)
+        .filter(item => isPreview || (item.publish_at && new Date(item.publish_at).getTime() <= now))
+        .map(item => Object.assign({}, item, { id: item.slug, created_at: item.publish_at, source: 'file' }));
+    } catch (error) {
+      console.debug('Không đọc được posts/index.json:', error);
+      return [];
+    }
+  }
+
   async function fetchPublishedPosts(limit) {
-    let query = db.from('posts').select('*').eq('published', true).order('created_at', { ascending: false });
-    if (Number(limit) > 0) query = query.limit(Number(limit));
-    const result = await query;
-    if (result.error) throw result.error;
-    return result.data || [];
+    const filePosts = await fetchFilePosts();
+    let dbPosts = [];
+    if (db) {
+      try {
+        const result = await db.from('posts').select('*').eq('published', true).order('created_at', { ascending: false });
+        if (!result.error) dbPosts = result.data || [];
+      } catch (error) {
+        console.debug('Không đọc được bài cũ từ Supabase:', error);
+      }
+    }
+    const taken = new Set(filePosts.map(post => post.slug));
+    const merged = filePosts.concat(dbPosts.filter(post => !(post.slug && taken.has(post.slug))));
+    merged.sort((x, y) => new Date(y.created_at || 0) - new Date(x.created_at || 0));
+    return Number(limit) > 0 ? merged.slice(0, Number(limit)) : merged;
   }
 
   async function trackClick(details) {
@@ -166,6 +192,8 @@
     setCanonical,
     setArticleSEO,
     fetchPublishedPosts,
+    fetchFilePosts,
+    isPreview,
     trackClick
   };
 })();

@@ -109,23 +109,42 @@
   async function loadRelated(post) {
     if (!post.category) return;
     try {
-      const { data, error } = await SOLA.db.from('posts').select('id,title,slug,category,created_at').eq('published', true).eq('category', post.category).neq('id', post.id).order('created_at', { ascending: false }).limit(3);
-      if (error || !data || !data.length) return;
+      const all = await SOLA.fetchPublishedPosts();
+      const data = all.filter(item => item.category === post.category && String(item.id) !== String(post.id)).slice(0, 3);
+      if (!data.length) return;
       const grid = document.getElementById('related-grid');
       grid.innerHTML = data.map(item => `<article class="related-card"><span>${SOLA.escapeHTML(SOLA.categoryLabel(item.category))}</span><h3><a href="${SOLA.escapeHTML(SOLA.articleUrl(item))}">${SOLA.escapeHTML(item.title || 'Bài viết')}</a></h3><a class="text-link" href="${SOLA.escapeHTML(SOLA.articleUrl(item))}">Đọc tiếp ↗</a></article>`).join('');
       document.getElementById('related-section').hidden = false;
     } catch (error) { console.debug('Không tải được bài liên quan:', error); }
   }
 
-  let hasAffiliateContentLink = false;
+  function stripFrontMatter(text) {
+    const match = String(text || '').replace(/^\uFEFF/, '').match(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/);
+    return match ? String(text).replace(/^\uFEFF/, '').slice(match[0].length) : String(text || '');
+  }
+
+  async function findPost() {
+    const key = slug || id;
+    const filePosts = await SOLA.fetchFilePosts();
+    const hit = filePosts.find(item => item.slug === key);
+    if (hit) {
+      try {
+        const res = await fetch('posts/' + encodeURIComponent(hit.slug) + '.md', { cache: 'no-store' });
+        if (res.ok) { hit.content = stripFrontMatter(await res.text()); return hit; }
+      } catch (error) { console.debug('Không đọc được file bài viết:', error); }
+    }
+    if (!SOLA.db) return null;
+    let query = SOLA.db.from('posts').select('*').eq('published', true);
+    query = slug ? query.eq('slug', slug) : query.eq('id', id);
+    const { data, error } = await query.maybeSingle();
+    return error ? null : data;
+  }
 
   async function loadPost() {
     if (!window.SOLA || (!slug && !id)) { showError(); return; }
     try {
-      let query = SOLA.db.from('posts').select('*').eq('published', true);
-      query = slug ? query.eq('slug', slug) : query.eq('id', id);
-      const { data: post, error } = await query.maybeSingle();
-      if (error || !post) { showError(); return; }
+      const post = await findPost();
+      if (!post) { showError(); return; }
 
       article.hidden = false;
       document.getElementById('post-title').textContent = post.title || 'Bài viết';
@@ -170,7 +189,7 @@
         img.loading = 'lazy';
       });
       makeTOC();
-      await loadProducts(post);
+      if (post.source !== 'file') await loadProducts(post);
       const topNote = document.getElementById('affiliate-top-note');
       if (topNote && (hasAffiliateContentLink || !document.getElementById('post-affiliate').hidden)) topNote.hidden = false;
       loadRelated(post);
